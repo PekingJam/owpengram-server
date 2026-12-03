@@ -1,9 +1,12 @@
 package botapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -268,3 +271,50 @@ func TestSendMediaGroupRejectsBadInput(t *testing.T) {
 
 // fake gateway must satisfy the extended interface at compile time.
 var _ GatewayService = (*fakeBotAPIGateway)(nil)
+
+// The Bot API allows a media group to be uploaded as multipart/form-data with
+// the files referenced through attach://<field>; clients such as
+// python-telegram-bot always upload albums this way.
+func TestSendMediaGroupAcceptsMultipartAttachments(t *testing.T) {
+	gateway := &fakeBotAPIGateway{mediaGroupMessages: []domain.Message{
+		{ID: 1, Peer: domain.Peer{Type: domain.PeerTypeUser, ID: 2001}, GroupedID: 42, Date: 1},
+		{ID: 2, Peer: domain.Peer{Type: domain.PeerTypeUser, ID: 2001}, GroupedID: 42, Date: 1},
+	}}
+	h, profile := newMissingMethodHandler(gateway)
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("chat_id", "2001")
+	_ = mw.WriteField("media", `[{"type":"photo","media":"attach://p1"},{"type":"photo","media":"attach://p2","caption":"two"}]`)
+	for _, field := range []string{"p1", "p2"} {
+		fw, err := mw.CreateFormFile(field, field+".jpg")
+		if err != nil {
+			t.Fatalf("CreateFormFile: %v", err)
+		}
+		if _, err := fw.Write([]byte{0xff, 0xd8, 0xff, 0xe0}); err != nil {
+			t.Fatalf("write part: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost,
+		"/bot"+domain.FormatBotToken(profile.BotUserID, profile.TokenSecret)+"/sendMediaGroup", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(gateway.mediaGroupItems) != 2 {
+		t.Fatalf("items = %d, want 2", len(gateway.mediaGroupItems))
+	}
+	if len(gateway.mediaGroupItems[0].File.Bytes) == 0 || len(gateway.mediaGroupItems[1].File.Bytes) == 0 {
+		t.Fatalf("attached bytes were not resolved: %#v", gateway.mediaGroupItems)
+	}
+	if gateway.mediaGroupItems[1].Caption != "two" {
+		t.Fatalf("caption = %q", gateway.mediaGroupItems[1].Caption)
+	}
+}

@@ -2,7 +2,6 @@ package botapi
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,50 +16,42 @@ type mediaGroupItemPayload struct {
 	ParseMode string `json:"parse_mode"`
 }
 
-type mediaGroupPayload struct {
-	ChatID              json.RawMessage         `json:"chat_id"`
-	Media               []mediaGroupItemPayload `json:"media"`
-	DisableNotification bool                    `json:"disable_notification"`
-	ReplyToMessageID    int                     `json:"reply_to_message_id"`
-	MessageThreadID     int                     `json:"message_thread_id"`
-}
-
-// sendMediaGroup parses the raw JSON body because the shared form decoder
-// flattens arrays into a single string and would lose the per-item media list.
+// sendMediaGroup handles both spellings the Bot API allows: a JSON body with a
+// "media" array, and multipart/form-data where the files are attached as
+// attach://<field> and referenced from the same JSON array. The shared form
+// decoder already serializes the array back to JSON for us, so only the
+// per-item resolution differs.
 func (h *handler) sendMediaGroup(w http.ResponseWriter, r *http.Request, botID int64) {
 	if h.gateway == nil {
 		writeAPIError(w, http.StatusNotImplemented, "METHOD_NOT_FOUND")
 		return
 	}
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		writeAPIError(w, http.StatusBadRequest, "MEDIA_GROUP_INVALID")
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBotAPIRequestBytes))
+	values, files, err := requestValuesWithFiles(r)
 	if err != nil {
-		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST")
+		writeAPIError(w, http.StatusBadRequest, apiErrorDescription(err))
 		return
 	}
-	var body mediaGroupPayload
-	if err := json.Unmarshal(raw, &body); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "BAD_REQUEST")
-		return
-	}
-	chatID, ok := parseBotAPIChatID(body.ChatID)
-	if !ok || chatID == 0 {
+	chatID, err := strconv.ParseInt(strings.TrimSpace(values["chat_id"]), 10, 64)
+	if err != nil || chatID == 0 {
 		writeAPIError(w, http.StatusBadRequest, "CHAT_ID_INVALID")
 		return
 	}
-	if len(body.Media) < 2 || len(body.Media) > 10 {
+	var media []mediaGroupItemPayload
+	if err := json.Unmarshal([]byte(values["media"]), &media); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "MEDIA_GROUP_INVALID")
 		return
 	}
-	if body.MessageThreadID < 0 || body.MessageThreadID > domain.MaxMessageBoxID {
+	if len(media) < 2 || len(media) > 10 {
+		writeAPIError(w, http.StatusBadRequest, "MEDIA_GROUP_INVALID")
+		return
+	}
+	threadID := apiInt(values["message_thread_id"], 0)
+	if threadID < 0 || threadID > domain.MaxMessageBoxID {
 		writeAPIError(w, http.StatusBadRequest, "MESSAGE_THREAD_INVALID")
 		return
 	}
-	items := make([]domain.BotAPIMediaGroupItem, 0, len(body.Media))
-	for _, item := range body.Media {
+	items := make([]domain.BotAPIMediaGroupItem, 0, len(media))
+	for _, item := range media {
 		kind := strings.ToLower(strings.TrimSpace(item.Type))
 		switch kind {
 		case "photo", "video", "document":
@@ -68,12 +59,7 @@ func (h *handler) sendMediaGroup(w http.ResponseWriter, r *http.Request, botID i
 			writeAPIError(w, http.StatusBadRequest, "MEDIA_GROUP_INVALID")
 			return
 		}
-		media := strings.TrimSpace(item.Media)
-		if media == "" || strings.HasPrefix(media, "attach://") {
-			writeAPIError(w, http.StatusBadRequest, "FILE_ID_INVALID")
-			return
-		}
-		file, ok := botAPIFileInput(media, nil, "", nil)
+		file, ok := botAPIFileInput(strings.TrimSpace(item.Media), files, "", values)
 		if !ok {
 			writeAPIError(w, http.StatusBadRequest, "FILE_ID_INVALID")
 			return
@@ -89,7 +75,8 @@ func (h *handler) sendMediaGroup(w http.ResponseWriter, r *http.Request, botID i
 	}
 	messages, err := h.gateway.BotAPISendMediaGroup(
 		r.Context(), botID, chatID, items,
-		body.DisableNotification, body.ReplyToMessageID,
+		strings.EqualFold(values["disable_notification"], "true"),
+		apiInt(values["reply_to_message_id"], 0),
 	)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, apiErrorDescription(err))
@@ -104,24 +91,4 @@ func (h *handler) sendMediaGroup(w http.ResponseWriter, r *http.Request, botID i
 		result = append(result, apiMessage(message, users))
 	}
 	writeAPIOK(w, result)
-}
-
-// parseBotAPIChatID accepts both the numeric and the string spellings the Bot
-// API allows for chat_id in a JSON body.
-func parseBotAPIChatID(raw json.RawMessage) (int64, bool) {
-	raw = json.RawMessage(strings.TrimSpace(string(raw)))
-	if len(raw) == 0 || string(raw) == "null" {
-		return 0, false
-	}
-	var asString string
-	if err := json.Unmarshal(raw, &asString); err == nil {
-		id, err := strconv.ParseInt(strings.TrimSpace(asString), 10, 64)
-		return id, err == nil
-	}
-	var asNumber json.Number
-	if err := json.Unmarshal(raw, &asNumber); err == nil {
-		id, err := strconv.ParseInt(asNumber.String(), 10, 64)
-		return id, err == nil
-	}
-	return 0, false
 }
