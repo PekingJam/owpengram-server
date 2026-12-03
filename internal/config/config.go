@@ -122,6 +122,9 @@ type Config struct {
 	// BotAPIPublicURL is the client-reachable Bot API base URL that BotFather
 	// shows next to a token; empty shows none.
 	BotAPIPublicURL string
+	// BotAPIMaxUploadBytes 是 Bot API 网关单个附件的上传上限（字节），默认 2 GiB。
+	// 0 或负数表示用默认值；下载方向不做限制（按 1 MB chunk 流式转发）。
+	BotAPIMaxUploadBytes int64
 	// AdminAPIAddr 是 telesrv 进程内管理写 API 监听地址；为空关闭。
 	AdminAPIAddr string
 	// AdminAPIToken 是 Admin API bearer token；开启 AdminAPIAddr 时必须显式配置。
@@ -1357,6 +1360,7 @@ func loadFromEnv(fileEnv envSource) (Config, error) {
 		BotAPIAddr:                           envAllowEmptyOr("TELESRV_BOT_API_ADDR", ""),
 		BotAPIWebhookAllowPrivateNetworks:    envBoolOr("TELESRV_BOT_API_WEBHOOK_ALLOW_PRIVATE_NETWORKS", false),
 		BotAPIPublicURL:                      strings.TrimSpace(envOr("TELESRV_BOT_API_PUBLIC_URL", "")),
+		BotAPIMaxUploadBytes:                 envInt64Or("TELESRV_BOT_API_MAX_UPLOAD_BYTES", int64(2)<<30),
 		GeoIPEndpoints:                       envListOr("TELESRV_GEOIP_ENDPOINTS", nil),
 		GeoIPTimeout:                         envDurationOr("TELESRV_GEOIP_TIMEOUT", 2*time.Second),
 		GeoIPConcurrency:                     envIntOr("TELESRV_GEOIP_CONCURRENCY", 4),
