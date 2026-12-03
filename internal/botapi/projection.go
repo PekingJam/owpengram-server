@@ -339,6 +339,9 @@ func apiMessage(msg domain.Message, users []domain.User, channelLists ...[]domai
 	if markup := apiReplyMarkup(msg.ReplyMarkup); markup != nil {
 		out["reply_markup"] = markup
 	}
+	if msg.GroupedID != 0 {
+		out["media_group_id"] = strconv.FormatInt(msg.GroupedID, 10)
+	}
 	if len(media) > 0 {
 		for k, v := range media {
 			out[k] = v

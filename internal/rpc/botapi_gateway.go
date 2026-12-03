@@ -636,6 +636,13 @@ func botAPIPeerFromChatID(chatID int64) (domain.Peer, bool) {
 }
 
 func (r *Router) botAPISendChannelMessage(ctx context.Context, botID, channelID int64, text string, entities []domain.MessageEntity, media *domain.MessageMedia, richMessage *domain.MessageRichMessage, replyMarkup *domain.MessageReplyMarkup, silent, noForwards bool, reply *domain.MessageReply) (domain.Message, error) {
+	return r.botAPISendChannelPayload(ctx, botID, channelID, text, entities, media, richMessage, nil, replyMarkup, silent, noForwards, reply, 0)
+}
+
+// botAPISendChannelPayload is the shared channel send path for Bot API writes
+// that need extra message properties (forward header, album grouping) on top
+// of the ordinary sendMessage/sendMedia fields.
+func (r *Router) botAPISendChannelPayload(ctx context.Context, botID, channelID int64, text string, entities []domain.MessageEntity, media *domain.MessageMedia, richMessage *domain.MessageRichMessage, forward *domain.MessageForward, replyMarkup *domain.MessageReplyMarkup, silent, noForwards bool, reply *domain.MessageReply, groupedID int64) (domain.Message, error) {
 	if r.deps.Channels == nil {
 		return domain.Message{}, errors.New("CHAT_ID_INVALID")
 	}
@@ -654,6 +661,8 @@ func (r *Router) botAPISendChannelMessage(ctx context.Context, botID, channelID 
 		Silent:              silent,
 		NoForwards:          noForwards,
 		ReplyTo:             reply,
+		Forward:             forward,
+		GroupedID:           groupedID,
 		ReplyMarkup:         replyMarkup,
 		Date:                int(time.Now().Unix()),
 	})

@@ -1496,6 +1496,29 @@ type fakeBotAPIGateway struct {
 	ephemeralEdits           []domain.BotAPIEphemeralEditInput
 	ephemeralDeleteCalled    bool
 	ephemeralDeleteMessageID int
+
+	chatActionCalled bool
+	chatActionChatID int64
+	chatAction       string
+
+	forwardCalled     bool
+	forwardChatID     int64
+	forwardFromChatID int64
+	forwardMessageID  int
+	forwardSilent     bool
+	forwardNoForwards bool
+	forwardThreadID   int
+	forwardMessage    domain.Message
+
+	reactionCalled    bool
+	reactionChatID    int64
+	reactionMessageID int
+	reactionItems     []domain.MessageReaction
+
+	mediaGroupCalled   bool
+	mediaGroupChatID   int64
+	mediaGroupItems    []domain.BotAPIMediaGroupItem
+	mediaGroupMessages []domain.Message
 }
 
 func (f *fakeBotAPIGateway) BotAPISelf(context.Context, int64) (domain.User, error) {

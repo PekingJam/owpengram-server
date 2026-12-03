@@ -50,6 +50,10 @@ type GatewayService interface {
 	BotAPIEditInlineMessageText(ctx context.Context, botID int64, inlineMessageID domain.BotInlineMessageID, text string, entities []domain.MessageEntity, setReplyMarkup bool, replyMarkup *domain.MessageReplyMarkup, disableWebPagePreview bool) (bool, error)
 	BotAPIEditInlineRichMessage(ctx context.Context, botID int64, inlineMessageID domain.BotInlineMessageID, rich domain.BotAPIRichMessageInput, setReplyMarkup bool, replyMarkup *domain.MessageReplyMarkup) (bool, error)
 	BotAPIDeleteMessage(ctx context.Context, botID, chatID int64, messageID int) (bool, error)
+	BotAPISendChatAction(ctx context.Context, botID, chatID int64, action string) error
+	BotAPIForwardMessage(ctx context.Context, botID, chatID, fromChatID int64, messageID int, silent, noForwards bool, threadID int) (domain.Message, error)
+	BotAPISetMessageReaction(ctx context.Context, botID, chatID int64, messageID int, reactions []domain.MessageReaction) (bool, error)
+	BotAPISendMediaGroup(ctx context.Context, botID, chatID int64, items []domain.BotAPIMediaGroupItem, silent bool, replyToMessageID int) ([]domain.Message, error)
 	BotAPIAnswerCallbackQuery(ctx context.Context, botID int64, callbackQueryID, text, url string, showAlert bool, cacheTime int) (bool, error)
 	BotAPIGetFile(ctx context.Context, botID int64, locationKey string, offset int64, limit int) (domain.FileChunk, bool, error)
 }
@@ -240,6 +244,14 @@ func (h *handler) handle(w http.ResponseWriter, r *http.Request) {
 		h.editMessageText(w, r, botID)
 	case "deletemessage":
 		h.deleteMessage(w, r, botID)
+	case "sendchataction":
+		h.sendChatAction(w, r, botID)
+	case "forwardmessage":
+		h.forwardMessage(w, r, botID)
+	case "setmessagereaction":
+		h.setMessageReaction(w, r, botID)
+	case "sendmediagroup":
+		h.sendMediaGroup(w, r, botID)
 	case "editephemeralmessagetext":
 		h.editEphemeralMessage(w, r, botID, "text")
 	case "editephemeralmessagemedia":
@@ -1506,6 +1518,11 @@ func apiErrorDescription(err error) string {
 		"EPHEMERAL_ACTION_EXPIRED",
 		"CHAT_WRITE_FORBIDDEN",
 		"CHAT_ADMIN_REQUIRED",
+		"CHAT_ACTION_INVALID",
+		"CHAT_FORWARDS_RESTRICTED",
+		"MEDIA_GROUP_INVALID",
+		"MESSAGE_THREAD_INVALID",
+		"REACTION_INVALID",
 		"REPLY_MESSAGE_ID_INVALID",
 		"WEBHOOK_NOT_IMPLEMENTED",
 	} {
