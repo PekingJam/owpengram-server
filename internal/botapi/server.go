@@ -164,11 +164,33 @@ func (p *botAPIPollRegistry) release(botID int64) {
 }
 
 const (
-	maxBotAPIUploadBytes          = 25 << 20
+	// maxBotAPIMultipartMemory is only the net/http in-RAM threshold for
+	// multipart file parts; anything larger spills to temp files on disk, so it
+	// must stay small no matter how big a single attachment may be.
+	maxBotAPIMultipartMemory      = 8 << 20
 	maxBotAPIRequestOverheadBytes = 1 << 20
-	maxBotAPIRequestBytes         = maxBotAPIUploadBytes + maxBotAPIRequestOverheadBytes
-	botAPILongPollFallback        = 5 * time.Second
+	// defaultBotAPIUploadBytes matches a self-hosted "local" Bot API server
+	// (official cloud bots cap uploads at 50 MB); override with
+	// TELESRV_BOT_API_MAX_UPLOAD_BYTES.
+	defaultBotAPIUploadBytes = int64(2) << 30
+	botAPILongPollFallback   = 5 * time.Second
 )
+
+var (
+	maxBotAPIUploadBytes  = defaultBotAPIUploadBytes
+	maxBotAPIRequestBytes = maxBotAPIUploadBytes + maxBotAPIRequestOverheadBytes
+)
+
+// SetMaxUploadBytes overrides the per-attachment upload ceiling. cmd/telesrv
+// calls it once at startup with TELESRV_BOT_API_MAX_UPLOAD_BYTES (default 2 GiB);
+// non-positive values keep the default.
+func SetMaxUploadBytes(n int64) {
+	if n <= 0 {
+		return
+	}
+	maxBotAPIUploadBytes = n
+	maxBotAPIRequestBytes = n + maxBotAPIRequestOverheadBytes
+}
 
 type uploadedFile struct {
 	Name     string
@@ -1347,7 +1369,7 @@ func requestValuesWithFiles(r *http.Request) (map[string]string, map[string]uplo
 		return out, nil, nil
 	}
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(maxBotAPIUploadBytes); err != nil {
+		if err := r.ParseMultipartForm(maxBotAPIMultipartMemory); err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "request body too large") {
 				return nil, nil, errors.New("FILE_TOO_BIG")
 			}
@@ -1376,7 +1398,7 @@ func requestValuesWithFiles(r *http.Request) (map[string]string, map[string]uplo
 			if closeErr != nil {
 				return nil, nil, errors.New("FILE_ID_INVALID")
 			}
-			if len(data) > maxBotAPIUploadBytes {
+			if int64(len(data)) > maxBotAPIUploadBytes {
 				return nil, nil, errors.New("FILE_TOO_BIG")
 			}
 			files[field] = uploadedFile{

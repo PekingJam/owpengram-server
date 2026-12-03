@@ -105,6 +105,9 @@ type Config struct {
 	// BotAPIAddr 是最小 HTTP Bot API 网关监听地址；为空关闭。该网关复用 MTProto
 	// app/store 事实源，不维护独立 bot 状态。
 	BotAPIAddr string
+	// BotAPIMaxUploadBytes 是 Bot API 网关单个附件的上传上限（字节），默认 2 GiB。
+	// 0 或负数表示用默认值；下载方向不做限制（按 1 MB chunk 流式转发）。
+	BotAPIMaxUploadBytes int64
 	// AdminAPIAddr 是 telesrv 进程内管理写 API 监听地址；为空关闭。
 	AdminAPIAddr string
 	// AdminAPIToken 是 Admin API bearer token；开启 AdminAPIAddr 时必须显式配置。
@@ -1064,6 +1067,7 @@ func Load() (Config, error) {
 		MTProtoOutboundWriteGlobalMaxBytes:   envInt64Or("TELESRV_MTPROTO_OUTBOUND_WRITE_GLOBAL_MAX_BYTES", 512<<20),
 		DebugAddr:                            envAllowEmptyOr("TELESRV_DEBUG_ADDR", "127.0.0.1:6060"),
 		BotAPIAddr:                           envAllowEmptyOr("TELESRV_BOT_API_ADDR", ""),
+		BotAPIMaxUploadBytes:                 envInt64Or("TELESRV_BOT_API_MAX_UPLOAD_BYTES", int64(2)<<30),
 		AdminAPIAddr:                         envAllowEmptyOr("TELESRV_ADMIN_API_ADDR", ""),
 		AdminAPIToken:                        envOr("TELESRV_ADMIN_API_TOKEN", ""),
 		PublicBaseURL:                        publicBaseURL,
