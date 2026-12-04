@@ -1,6 +1,7 @@
 package botapi
 
 import (
+	"unicode"
 	"bytes"
 	"errors"
 	"fmt"
@@ -84,6 +85,59 @@ func botAPIParseMode(raw string) (mode string, enabled bool, err error) {
 	}
 }
 
+// detectBotAPIURLEntities 扫描裸 http(s) 链接，产出 UTF-16 偏移的 url 实体。
+func detectBotAPIURLEntities(text string) []domain.MessageEntity {
+	isBoundary := func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("([{（【<\"'", r)
+	}
+	trimPunct := func(r rune) bool {
+		switch r {
+		case '.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'':
+			return true
+		}
+		return false
+	}
+	var out []domain.MessageEntity
+	for i := 0; i < len(text); {
+		rest := text[i:]
+		if !strings.HasPrefix(rest, "http://") && !strings.HasPrefix(rest, "https://") {
+			i++
+			continue
+		}
+		if i > 0 {
+			r, _ := utf8.DecodeLastRuneInString(text[:i])
+			if !isBoundary(r) {
+				i++
+				continue
+			}
+		}
+		end := i
+		for end < len(text) {
+			r, size := utf8.DecodeRuneInString(text[end:])
+			if size <= 0 || unicode.IsSpace(r) {
+				break
+			}
+			end += size
+		}
+		for end > i {
+			r, size := utf8.DecodeLastRuneInString(text[i:end])
+			if size <= 0 || !trimPunct(r) {
+				break
+			}
+			end -= size
+		}
+		if end-i > len("https://") {
+			out = append(out, domain.MessageEntity{
+				Type:   domain.MessageEntityURL,
+				Offset: utf16StringLength(text[:i]),
+				Length: utf16StringLength(text[i:end]),
+			})
+		}
+		i = end
+	}
+	return out
+}
+
 func validateBotAPIFormattedText(text string, entities []domain.MessageEntity, maxLength int, requireText bool) (string, []domain.MessageEntity, error) {
 	if !utf8.ValidString(text) {
 		return "", nil, errors.New("ENTITY_INVALID")
@@ -96,6 +150,15 @@ func validateBotAPIFormattedText(text string, entities []domain.MessageEntity, m
 	}
 	if len(entities) > domain.MaxMessageEntityCount {
 		return "", nil, errors.New("ENTITIES_TOO_LONG")
+	}
+	if len(entities) == 0 && text != "" {
+		// 和 Telegram 一致：机器人发的裸链接/提及/hashtag/命令自动带实体，
+		// 否则客户端会把 URL 当普通文本，点不动。
+		// 注意 domain.DetectAutomaticMessageEntities 只识别 @mention/#hashtag/$cashtag/命令，
+		// 不识别 URL（URL 平时由 rpc 层单独检测），这里补上 http(s) 链接。
+		entities = domain.DetectAutomaticMessageEntities(text, nil)
+		entities = append(entities, detectBotAPIURLEntities(text)...)
+		sortBotAPIEntities(entities)
 	}
 	textLength := utf16StringLength(text)
 	boundaries := make(map[int]struct{}, utf8.RuneCountInString(text)+1)
@@ -130,6 +193,11 @@ func validateBotAPIFormattedText(text string, entities []domain.MessageEntity, m
 			return "", nil, errors.New("ENTITY_BOUNDS_INVALID")
 		}
 		ends = append(ends, end)
+	}
+	if len(entities) == 0 {
+		// 与 Telegram 对齐：机器人消息里的裸链接/提及/hashtag/命令也要带实体，
+		// 否则客户端把 URL 当普通文本渲染，点不动。
+		entities = domain.DetectAutomaticMessageEntities(text, nil)
 	}
 	return text, entities, nil
 }
