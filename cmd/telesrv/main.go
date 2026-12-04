@@ -56,6 +56,7 @@ import (
 	phoneapp "telesrv/internal/app/phone"
 	pollsapp "telesrv/internal/app/polls"
 	premiumapp "telesrv/internal/app/premium"
+	"telesrv/internal/app/pushfcm"
 	privacyapp "telesrv/internal/app/privacy"
 	ratingapp "telesrv/internal/app/rating"
 	secretchatapp "telesrv/internal/app/secretchat"
@@ -2093,6 +2094,23 @@ func run(logger *zap.Logger) error {
 	)
 	// Voice-to-text trial of accounts without Premium (premium gating).
 	transcribeTrialStore := postgres.NewTranscribeTrialStore(pool)
+	fcmNotifier, fcmErr := pushfcm.New(cfg.FCMCredentialsFile, pool, logger.Named("pushfcm"))
+	if fcmErr != nil {
+		logger.Error("init fcm push", zap.Error(fcmErr))
+	}
+	// 注意用显式接口变量：直接把 (*Notifier)(nil) 赋给接口会变成 typed nil，
+	// rpc.New 的依赖校验会 panic。
+	var pushTokens rpc.PushTokenRegistry
+	var wakeOffline func(userID int64)
+	if fcmNotifier != nil {
+		if schemaErr := fcmNotifier.EnsureSchema(ctx); schemaErr != nil {
+			logger.Error("ensure fcm token schema", zap.Error(schemaErr))
+		} else {
+			pushTokens = fcmNotifier
+			wakeOffline = fcmNotifier.Wake
+			logger.Info("fcm wake push enabled", zap.String("credentials", cfg.FCMCredentialsFile))
+		}
+	}
 	router := rpc.New(rpc.Config{
 		DC:                       cfg.DC,
 		DefaultCountryCode:       cfg.DefaultCountryCode,
@@ -2139,6 +2157,7 @@ func run(logger *zap.Logger) error {
 		PresenceLastSeenDrainTimeout:   cfg.PresenceLastSeenDrainTimeout,
 		PremiumGating:                  cfg.PremiumGating,
 	}, rpc.Deps{
+		PushTokens:           pushTokens,
 		Auth:                 authService,
 		AuthDeliveryReports:  authDeliveryReportService,
 		ClientTelemetry:      clientTelemetryService,
@@ -2256,6 +2275,12 @@ func run(logger *zap.Logger) error {
 	go ratingapp.NewRecomputeWorker(ratingService, logger.Named("rating").Named("recompute"),
 		cfg.RatingRecomputeInterval, cfg.RatingRecomputeBatch).Run(ctx)
 	activeSessions.SetLifecycleObserver(router)
+	if wakeOffline != nil {
+		// 新消息推给「没有任何活跃连接」的用户时发 FCM 唤醒推送。
+		activeSessions.SetOfflineNotifier(wakeOffline)
+		// 兜底：消息投递路径之外再按 user_update_events 轮询一次（覆盖不同 fanout）。
+		go fcmNotifier.RunWatch(ctx, activeSessions.IsUserOnline, 10*time.Second)
+	}
 	adminService.Configure(adminapp.Dependencies{
 		Auth:                   authService,
 		Revoker:                router,
@@ -2390,6 +2415,7 @@ func run(logger *zap.Logger) error {
 		rpc.WithOutboxPushTimeout(cfg.OutboundPushTimeout),
 		rpc.WithOutboxMetrics(metricRegistry),
 		rpc.WithOutboxUpdateBuilder(router.BuildOutboxUpdates),
+		rpc.WithOutboxOfflineWake(wakeOffline),
 	).Run(ctx)
 	go rpc.NewBootstrapUpdateDispatcher(router, logger.Named("rpc").Named("bootstrap")).Run(ctx)
 	go rpc.NewWelcomeDeliveryDispatcher(router, welcomeMessageStore, logger.Named("rpc").Named("welcome-delivery")).Run(ctx)

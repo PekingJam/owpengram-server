@@ -52,10 +52,18 @@ type OutboxDispatcher struct {
 	maxIdleInterval time.Duration
 	workers         int
 	pushTimeout     time.Duration
+	// wakeOffline 在「新消息事件没有任何在线 session 可投递」时被调用（推送唤醒）。
+	// nil 表示本实例不发送外部推送。
+	wakeOffline func(userID int64)
 }
 
 // OutboxOption 调整 OutboxDispatcher 的运行参数。
 type OutboxOption func(*OutboxDispatcher)
+
+// userPresenceChecker 由 SessionManager 实现，用来区分「有活连接」和「只有登记的推送通道」。
+type userPresenceChecker interface {
+	IsUserOnline(userID int64) bool
+}
 
 // OutboxUpdateRequest 是 outbox worker 构造在线 updates 时的批量输入。
 type OutboxUpdateRequest struct {
@@ -97,6 +105,13 @@ func WithOutboxWorkers(n int) OutboxOption {
 		if n > 0 {
 			d.workers = n
 		}
+	}
+}
+
+// WithOutboxOfflineWake 注入离线唤醒回调：新消息事件 push 到 0 个在线 session 时调用。
+func WithOutboxOfflineWake(fn func(userID int64)) OutboxOption {
+	return func(d *OutboxDispatcher) {
+		d.wakeOffline = fn
 	}
 }
 
@@ -449,6 +464,20 @@ func (d *OutboxDispatcher) dispatchPreparedItem(ctx context.Context, item store.
 		}
 		d.markDispatchFailed(ctx, item, err)
 		return false
+	}
+	if d.wakeOffline != nil && event.Type == domain.UpdateEventNewMessage {
+		// 用户当前没有「活连接」时发一条唤醒推送，让客户端连上来跑 getDifference；
+		// 通知正文仍由客户端根据真实 update 生成，不会出现推送内容与服务端不一致。
+		// 注意不能用 sent==0 判断：客户端登记的 MTProto push session（token_type=7）
+		// 在连接断开后仍被视为可投递目标，sent 会大于 0。
+		offline := sent == 0
+		if presence, ok := d.sessions.(userPresenceChecker); ok {
+			offline = !presence.IsUserOnline(item.TargetUserID)
+		}
+		if offline {
+			userID := item.TargetUserID
+			go d.wakeOffline(userID)
+		}
 	}
 	if err := d.outbox.MarkDelivered(ctx, item); err != nil {
 		d.log.Warn("mark dispatch delivered", zap.Int64("target_user_id", item.TargetUserID), zap.Int64("outbox_id", item.ID), zap.Error(err))
