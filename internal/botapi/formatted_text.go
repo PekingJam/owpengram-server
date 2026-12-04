@@ -85,6 +85,27 @@ func botAPIParseMode(raw string) (mode string, enabled bool, err error) {
 	}
 }
 
+// appendURLEntities 把文本里的裸网址补成 url 实体（跳过与已有实体重叠的）。
+func appendURLEntities(text string, entities []domain.MessageEntity) []domain.MessageEntity {
+	if text == "" {
+		return entities
+	}
+	for _, urlEntity := range detectBotAPIURLEntities(text) {
+		overlap := false
+		for _, existing := range entities {
+			if urlEntity.Offset < existing.Offset+existing.Length && existing.Offset < urlEntity.Offset+urlEntity.Length {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			entities = append(entities, urlEntity)
+		}
+	}
+	sortBotAPIEntities(entities)
+	return entities
+}
+
 // detectBotAPIURLEntities 扫描裸 http(s) 链接，产出 UTF-16 偏移的 url 实体。
 func detectBotAPIURLEntities(text string) []domain.MessageEntity {
 	isBoundary := func(r rune) bool {
@@ -157,9 +178,8 @@ func validateBotAPIFormattedText(text string, entities []domain.MessageEntity, m
 		// 注意 domain.DetectAutomaticMessageEntities 只识别 @mention/#hashtag/$cashtag/命令，
 		// 不识别 URL（URL 平时由 rpc 层单独检测），这里补上 http(s) 链接。
 		entities = domain.DetectAutomaticMessageEntities(text, nil)
-		entities = append(entities, detectBotAPIURLEntities(text)...)
-		sortBotAPIEntities(entities)
 	}
+	entities = appendURLEntities(text, entities)
 	textLength := utf16StringLength(text)
 	boundaries := make(map[int]struct{}, utf8.RuneCountInString(text)+1)
 	boundaries[0] = struct{}{}
@@ -199,6 +219,7 @@ func validateBotAPIFormattedText(text string, entities []domain.MessageEntity, m
 		// 否则客户端把 URL 当普通文本渲染，点不动。
 		entities = domain.DetectAutomaticMessageEntities(text, nil)
 	}
+	entities = appendURLEntities(text, entities)
 	return text, entities, nil
 }
 
