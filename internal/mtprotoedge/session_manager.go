@@ -174,6 +174,9 @@ func notifySessionDestroyed(observer SessionLifecycleObserver, authKeyID [8]byte
 // 和 durable updates/difference 链路承担。所有方法并发安全。
 type SessionManager struct {
 	mu        sync.RWMutex
+	// offlineNotify 在「新消息推给一个没有任何活跃连接的用户」时被调用（FCM 唤醒推送）。
+	// nil 表示关闭；SetOfflineNotifier 注入。
+	offlineNotify func(userID int64)
 	bySession map[sessionKey]*Conn
 	// logicalSessions owns MTProto resend state independently of physical Conn
 	// generations. It is bounded by the Server-wide tracked-body budget and a
@@ -1591,6 +1594,49 @@ func (m *SessionManager) PushToUserExceptAuthKeySession(ctx context.Context, use
 	return m.pushToUser(ctx, userID, &excludeAuthKeyID, excludeSessionID, t, msg)
 }
 
+// SetOfflineNotifier 注册「用户没有任何活跃连接却收到新消息」的回调（FCM 唤醒推送）。
+// nil 关闭。回调在独立 goroutine 里执行，不能阻塞投递路径。
+func (m *SessionManager) SetOfflineNotifier(fn func(userID int64)) {
+	m.mu.Lock()
+	m.offlineNotify = fn
+	m.mu.Unlock()
+}
+
+func (m *SessionManager) notifyOfflineUser(userID int64, msg tg.UpdatesClass) {
+	if userID == 0 || !updatesCarryNewMessage(msg) {
+		return
+	}
+	m.mu.RLock()
+	fn := m.offlineNotify
+	m.mu.RUnlock()
+	if fn != nil {
+		go fn(userID)
+	}
+}
+
+// updatesCarryNewMessage 判断 updates 容器是否携带新消息（普通消息 / 频道消息）。
+func updatesCarryNewMessage(msg tg.UpdatesClass) bool {
+	switch v := msg.(type) {
+	case *tg.UpdateShortMessage, *tg.UpdateShortChatMessage:
+		return true
+	case *tg.Updates:
+		return anyNewMessageUpdate(v.Updates)
+	case *tg.UpdatesCombined:
+		return anyNewMessageUpdate(v.Updates)
+	}
+	return false
+}
+
+func anyNewMessageUpdate(list []tg.UpdateClass) bool {
+	for _, u := range list {
+		switch u.(type) {
+		case *tg.UpdateNewMessage, *tg.UpdateNewChannelMessage:
+			return true
+		}
+	}
+	return false
+}
+
 // PushToUserAuthKey 把 msg 定向投递给【绑定到 businessAuthKeyID 这台具体设备】且属于
 // userID 的就绪连接（密聊设备级投递的锚点）。索引走 byBusinessAuthKey（经
 // businessAuthKeyCandidatesLocked，兼容 temp-key/PFS 连接），不是 byAuthKey（raw 索引会
@@ -1737,7 +1783,7 @@ func (m *SessionManager) pushToBusinessAuthKey(ctx context.Context, userID int64
 
 func (m *SessionManager) pushToUser(ctx context.Context, userID int64, excludeAuthKeyID *[8]byte, excludeSessionID int64, t proto.MessageType, msg tg.UpdatesClass) (int, error) {
 	getUpdates := onceLayerUpdatesFanout(ctx, msg)
-	return m.pushToUserWithSender(ctx, userID, excludeAuthKeyID, excludeSessionID, nil, 0, t, getUpdates, true, func(c *Conn) error {
+	sent, err := m.pushToUserWithSender(ctx, userID, excludeAuthKeyID, excludeSessionID, nil, 0, t, getUpdates, true, func(c *Conn) error {
 		if c.outbound == nil || c.outboundControl == nil {
 			return ErrConnClosed
 		}
@@ -1751,6 +1797,11 @@ func (m *SessionManager) pushToUser(ctx context.Context, userID int64, excludeAu
 		}
 		return c.SendEncoded(ctx, t, encoded)
 	})
+	if sent == 0 && err == nil {
+		// 没有任何活跃连接：留给 FCM 唤醒推送把客户端拉起来跑 getDifference。
+		m.notifyOfflineUser(userID, msg)
+	}
+	return sent, err
 }
 
 // PushToUserTransientExceptAuthKeySession 推送 transient（短命、不写 durable log）update，

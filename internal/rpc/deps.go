@@ -1145,8 +1145,16 @@ type BotVerificationService interface {
 	SetCustomVerification(ctx context.Context, req domain.SetCustomVerificationRequest) (changed bool, err error)
 }
 
+// PushTokenRegistry 记录 Android 设备推送 token（account.registerDevice/unregisterDevice
+// 的 token_type=2）。由 internal/app/pushfcm 实现；nil 表示本实例不发送外部推送。
+type PushTokenRegistry interface {
+	SaveToken(ctx context.Context, userID int64, token string, secret []byte) error
+	DeleteToken(ctx context.Context, token string) error
+}
+
 // Deps 按业务域注入服务接口。各域的 handler 注册见对应文件（auth.go / users.go / updates.go）。
 type Deps struct {
+	PushTokens          PushTokenRegistry
 	Auth                AuthService
 	AuthDeliveryReports AuthDeliveryReportService
 	ClientTelemetry     ClientTelemetryService

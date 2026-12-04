@@ -108,6 +108,8 @@ type Config struct {
 	// BotAPIMaxUploadBytes 是 Bot API 网关单个附件的上传上限（字节），默认 2 GiB。
 	// 0 或负数表示用默认值；下载方向不做限制（按 1 MB chunk 流式转发）。
 	BotAPIMaxUploadBytes int64
+	// FCMCredentialsFile 是 Firebase 服务账号 JSON 路径；空表示不发送 FCM 唤醒推送。
+	FCMCredentialsFile string
 	// AdminAPIAddr 是 telesrv 进程内管理写 API 监听地址；为空关闭。
 	AdminAPIAddr string
 	// AdminAPIToken 是 Admin API bearer token；开启 AdminAPIAddr 时必须显式配置。
@@ -1068,6 +1070,7 @@ func Load() (Config, error) {
 		DebugAddr:                            envAllowEmptyOr("TELESRV_DEBUG_ADDR", "127.0.0.1:6060"),
 		BotAPIAddr:                           envAllowEmptyOr("TELESRV_BOT_API_ADDR", ""),
 		BotAPIMaxUploadBytes:                 envInt64Or("TELESRV_BOT_API_MAX_UPLOAD_BYTES", int64(2)<<30),
+		FCMCredentialsFile:                   envAllowEmptyOr("TELESRV_FCM_CREDENTIALS_FILE", ""),
 		AdminAPIAddr:                         envAllowEmptyOr("TELESRV_ADMIN_API_ADDR", ""),
 		AdminAPIToken:                        envOr("TELESRV_ADMIN_API_TOKEN", ""),
 		PublicBaseURL:                        publicBaseURL,

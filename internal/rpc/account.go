@@ -23,6 +23,10 @@ import (
 // session_id 作为 token 上报。见 PushSessionRegistrar。
 const mtprotoPushTokenType = 7
 
+// fcmPushTokenType 是 account.registerDevice 里 Android/FCM 的 token_type（PUSH updates
+// 文档中的 2）。服务端把它存进 fcm_device_tokens，用户离线时发唤醒推送。
+const fcmPushTokenType = 2
+
 // registerAccount 注册 account.* RPC handler。
 func (r *Router) registerAccount(d *tlprofile.Dispatcher) {
 	registerRPC[*tg.AccountReportPeerRequest](d, tlprofile.SemanticMethodAccountReportPeer, func(ctx context.Context, req *tg.AccountReportPeerRequest) (any, error) {
@@ -41,7 +45,7 @@ func (r *Router) registerAccount(d *tlprofile.Dispatcher) {
 		return r.onAccountConfirmPhone(ctx, req)
 	})
 	registerRPC[*tg.AccountRegisterDeviceRequest](d, tlprofile.SemanticMethodAccountRegisterDevice, func(ctx context.Context, req *tg.AccountRegisterDeviceRequest) (any, error) {
-		r.registerPushSession(ctx, req.TokenType, req.Token)
+		r.registerPushSession(ctx, req.TokenType, req.Token, req.Secret)
 		return true, nil
 	})
 	registerRPC[*tg.AccountUnregisterDeviceRequest](d, tlprofile.SemanticMethodAccountUnregisterDevice, func(ctx context.Context, req *tg.AccountUnregisterDeviceRequest) (any, error) {
@@ -480,8 +484,12 @@ func (r *Router) registerAccount(d *tlprofile.Dispatcher) {
 
 // registerPushSession 把 token_type=7 的 registerDevice 登记为发起本次 RPC 的连接
 // （raw auth_key_id + session_id）的推送通道身份，见 mtprotoPushTokenType 与
-// PushSessionRegistrar。其它 token_type（FCM/APNs/…）本服务器不发外部推送，忽略。
-func (r *Router) registerPushSession(ctx context.Context, tokenType int, token string) {
+// PushSessionRegistrar；token_type=2（FCM）走 registerFCMToken 落库，其余 token_type 忽略。
+func (r *Router) registerPushSession(ctx context.Context, tokenType int, token string, secret []byte) {
+	if tokenType == fcmPushTokenType {
+		r.registerFCMToken(ctx, token, secret)
+		return
+	}
 	if tokenType != mtprotoPushTokenType {
 		return
 	}
@@ -514,8 +522,37 @@ func (r *Router) registerPushSession(ctx context.Context, tokenType int, token s
 	}
 }
 
+// registerFCMToken 保存 Android 客户端的 FCM token，供用户离线时的唤醒推送使用。
+// 失败只记警告：推送登记不影响登录/收发。
+func (r *Router) registerFCMToken(ctx context.Context, token string, secret []byte) {
+	if r.deps.PushTokens == nil || token == "" {
+		return
+	}
+	userID, _, err := r.currentUserID(ctx)
+	if err != nil || userID == 0 {
+		return
+	}
+	if err := r.deps.PushTokens.SaveToken(ctx, userID, token, secret); err != nil {
+		if r.log != nil {
+			r.log.Warn("save fcm token", zap.Int64("user_id", userID), zap.Error(err))
+		}
+		return
+	}
+	if r.log != nil {
+		r.log.Info("registered fcm token", zap.Int64("user_id", userID))
+	}
+}
+
 // unregisterPushSession 撤销 registerPushSession 的登记。
 func (r *Router) unregisterPushSession(ctx context.Context, tokenType int, token string) {
+	if tokenType == fcmPushTokenType {
+		if r.deps.PushTokens != nil {
+			if err := r.deps.PushTokens.DeleteToken(ctx, token); err != nil && r.log != nil {
+				r.log.Warn("unregister fcm token", zap.Error(err))
+			}
+		}
+		return
+	}
 	if tokenType != mtprotoPushTokenType {
 		return
 	}
