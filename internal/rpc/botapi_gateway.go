@@ -291,7 +291,7 @@ func (r *Router) BotAPISendRichMessage(ctx context.Context, botID, chatID int64,
 
 // BotAPISendMedia sends a photo/document message through the same files service
 // and private/channel message state machines used by MTProto sendMedia.
-func (r *Router) BotAPISendMedia(ctx context.Context, botID, chatID int64, kind, locationKey, remoteURL, fileName, mimeType string, fileBytes []byte, caption string, entities []domain.MessageEntity, replyMarkup *domain.MessageReplyMarkup, silent bool, replyToMessageID int) (domain.Message, error) {
+func (r *Router) BotAPISendMedia(ctx context.Context, botID, chatID int64, kind string, file, secondary domain.BotAPIFileInput, caption string, entities []domain.MessageEntity, replyMarkup *domain.MessageReplyMarkup, silent bool, replyToMessageID int) (domain.Message, error) {
 	if r == nil || r.deps.Files == nil || botID == 0 {
 		return domain.Message{}, errors.New("BOT_INVALID")
 	}
@@ -308,7 +308,13 @@ func (r *Router) BotAPISendMedia(ctx context.Context, botID, chatID int64, kind,
 	if utf8.RuneCountInString(caption) > domain.MaxMessageTextLength {
 		return domain.Message{}, errors.New("MESSAGE_TOO_LONG")
 	}
-	media, err := r.botAPIMedia(ctx, botID, kind, locationKey, remoteURL, fileName, mimeType, fileBytes)
+	// Photo keeps its dedicated path; every other media kind (document, voice,
+	// audio, video, video_note, animation, sticker, live_photo) is a document
+	// with kind-specific attributes built by the same attribute-aware builder
+	// the ephemeral path uses. botAPIMedia alone only knew photo/document, so
+	// Bot API sendVoice/sendAudio/sendVideo to ordinary chats answered
+	// MEDIA_INVALID.
+	media, err := r.botAPIEphemeralMedia(ctx, botID, kind, file, secondary)
 	if err != nil {
 		return domain.Message{}, err
 	}
