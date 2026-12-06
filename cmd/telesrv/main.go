@@ -232,6 +232,8 @@ func newTranslationOptions(cfg config.Config, limiter translationapp.RateLimiter
 	if len(providers) > 0 {
 		opts = append(opts, translationapp.WithProviders(providers...))
 	} else if cfg.TranslationEnabled {
+		// Oracle 机房 IP 访问 translate.googleapis.com 直接 429，服务端兜底不可用；
+		// 保持返回 TRANSLATIONS_DISABLED，让客户端用自己的网络回退 Google。
 		logger.Warn("translation is enabled but has no remote provider; messages.translateText will return TRANSLATIONS_DISABLED")
 	}
 	return opts
