@@ -3,96 +3,11 @@ package rpc
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/owpengram/owpengram-td/tg"
 
 	"telesrv/internal/domain"
 )
-
-// botAPIChatAction maps a Bot API sendChatAction verb to the MTProto typing
-// action. Unknown verbs return nil so the HTTP boundary rejects them with
-// CHAT_ACTION_INVALID before anything reaches a session.
-func botAPIChatAction(action string) tg.SendMessageActionClass {
-	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "typing":
-		return &tg.SendMessageTypingAction{}
-	case "upload_photo":
-		return &tg.SendMessageUploadPhotoAction{}
-	case "record_video":
-		return &tg.SendMessageRecordVideoAction{}
-	case "upload_video":
-		return &tg.SendMessageUploadVideoAction{}
-	case "record_voice":
-		return &tg.SendMessageRecordAudioAction{}
-	case "upload_voice":
-		return &tg.SendMessageUploadAudioAction{}
-	case "upload_document":
-		return &tg.SendMessageUploadDocumentAction{}
-	case "find_location":
-		return &tg.SendMessageGeoLocationAction{}
-	case "record_video_note":
-		return &tg.SendMessageRecordRoundAction{}
-	case "upload_video_note":
-		return &tg.SendMessageUploadRoundAction{}
-	case "choose_sticker":
-		return &tg.SendMessageChooseStickerAction{}
-	default:
-		return nil
-	}
-}
-
-// BotAPISendChatAction forwards one transient typing/upload indicator to the
-// peer. Nothing is persisted: a private chat receives updateUserTyping from the
-// bot user, a channel receives updateChannelUserTyping through the ordinary
-// viewer fan-out path.
-func (r *Router) BotAPISendChatAction(ctx context.Context, botID, chatID int64, action string) error {
-	if r == nil || botID == 0 {
-		return errors.New("BOT_INVALID")
-	}
-	peer, ok := botAPIPeerFromChatID(chatID)
-	if !ok {
-		return errors.New("CHAT_ID_INVALID")
-	}
-	wire := botAPIChatAction(action)
-	if wire == nil {
-		return errors.New("CHAT_ACTION_INVALID")
-	}
-	date := int(r.clock.Now().Unix())
-	if peer.Type == domain.PeerTypeChannel {
-		if r.deps.Channels == nil {
-			return errors.New("CHAT_ID_INVALID")
-		}
-		view, err := r.deps.Channels.ResolveChannel(ctx, botID, peer.ID)
-		if err != nil || view.Channel.ID == 0 {
-			return errors.New("CHAT_ID_INVALID")
-		}
-		updates := &tg.Updates{
-			Updates: []tg.UpdateClass{&tg.UpdateChannelUserTyping{
-				ChannelID: peer.ID,
-				FromID:    &tg.PeerUser{UserID: botID},
-				Action:    wire,
-			}},
-			Date: date,
-		}
-		r.pushChannelViewerUpdates(ctx, 0, peer.ID, nil, func(int64) *tg.Updates {
-			return updates
-		})
-		return nil
-	}
-	if r.deps.Users != nil && peer.ID != botID {
-		if _, found, err := r.deps.Users.ByID(ctx, botID, peer.ID); err != nil {
-			return err
-		} else if !found {
-			return errors.New("CHAT_ID_INVALID")
-		}
-	}
-	r.pushTypingUpdate(ctx, peer.ID, &tg.UpdateShort{
-		Update: &tg.UpdateUserTyping{UserID: botID, Action: wire},
-		Date:   date,
-	})
-	return nil
-}
 
 // BotAPIForwardMessage re-sends one existing message into chatID while keeping
 // the original forward header (author + date, channel post id where known).

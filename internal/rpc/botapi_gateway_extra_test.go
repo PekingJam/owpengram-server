@@ -106,16 +106,3 @@ func TestBotAPISetMessageReactionPrivateAppliesAndClears(t *testing.T) {
 		t.Fatalf("reaction not cleared: %+v", reactions.Messages[0].Reactions)
 	}
 }
-
-func TestBotAPISendChatActionPrivateAndChannel(t *testing.T) {
-	fixture := newBotAPIReceiveFixture(t, true)
-	if err := fixture.router.BotAPISendChatAction(fixture.ctx, fixture.bot.ID, fixture.owner.ID, "typing"); err != nil {
-		t.Fatalf("private chat action: %v", err)
-	}
-	if err := fixture.router.BotAPISendChatAction(fixture.ctx, fixture.bot.ID, -botAPIChannelChatIDBase-fixture.channel.ID, "upload_photo"); err != nil {
-		t.Fatalf("channel chat action: %v", err)
-	}
-	if err := fixture.router.BotAPISendChatAction(fixture.ctx, fixture.bot.ID, fixture.owner.ID, "dancing"); err == nil {
-		t.Fatal("unknown chat action accepted")
-	}
-}

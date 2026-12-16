@@ -332,7 +332,6 @@ func (r *Router) BotAPISendMedia(ctx context.Context, botID, chatID int64, kind 
 	if err != nil {
 		return domain.Message{}, err
 	}
-	media, err := r.botAPIMedia(ctx, botID, kind, locationKey, remoteURL, fileName, mimeType, fileBytes)
 	// Photo keeps its dedicated path; every other media kind (document, voice,
 	// audio, video, video_note, animation, sticker, live_photo) is a document
 	// with kind-specific attributes built by the same attribute-aware builder

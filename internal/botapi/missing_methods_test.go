@@ -13,13 +13,6 @@ import (
 	"telesrv/internal/domain"
 )
 
-func (f *fakeBotAPIGateway) BotAPISendChatAction(_ context.Context, _ int64, chatID int64, action string) error {
-	f.chatActionCalled = true
-	f.chatActionChatID = chatID
-	f.chatAction = action
-	return nil
-}
-
 func (f *fakeBotAPIGateway) BotAPIForwardMessage(_ context.Context, _ int64, chatID, fromChatID int64, messageID int, silent, noForwards bool, threadID int) (domain.Message, error) {
 	f.forwardCalled = true
 	f.forwardChatID = chatID
@@ -49,37 +42,6 @@ func (f *fakeBotAPIGateway) BotAPISendMediaGroup(_ context.Context, _ int64, cha
 func newMissingMethodHandler(gateway *fakeBotAPIGateway) (http.Handler, domain.BotProfile) {
 	bots := &fakeBotAPIBots{profile: domain.BotProfile{BotUserID: 1001, TokenSecret: "secret"}}
 	return (&handler{bots: bots, gateway: gateway}).routes(), bots.profile
-}
-
-func TestSendChatActionDispatchesTyping(t *testing.T) {
-	gateway := &fakeBotAPIGateway{}
-	h, profile := newMissingMethodHandler(gateway)
-
-	rec := performBotAPIRequest(t, h, profile, "sendChatAction", `{"chat_id":2001,"action":"typing"}`)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if !gateway.chatActionCalled || gateway.chatActionChatID != 2001 || gateway.chatAction != "typing" {
-		t.Fatalf("chat action = %#v", gateway)
-	}
-}
-
-func TestSendChatActionRejectsBadInput(t *testing.T) {
-	gateway := &fakeBotAPIGateway{}
-	h, profile := newMissingMethodHandler(gateway)
-
-	for name, body := range map[string]string{
-		"missing chat":   `{"action":"typing"}`,
-		"bad action":     `{"chat_id":2001,"action":"dancing"}`,
-		"missing action": `{"chat_id":2001}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			rec := performBotAPIRequest(t, h, profile, "sendChatAction", body)
-			if rec.Code != http.StatusBadRequest || gateway.chatActionCalled {
-				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-			}
-		})
-	}
 }
 
 func TestForwardMessagePreservesOptions(t *testing.T) {

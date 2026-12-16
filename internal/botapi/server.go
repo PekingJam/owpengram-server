@@ -58,7 +58,6 @@ type GatewayService interface {
 	BotAPIEditInlineMessageText(ctx context.Context, botID int64, inlineMessageID domain.BotInlineMessageID, text string, entities []domain.MessageEntity, setReplyMarkup bool, replyMarkup *domain.MessageReplyMarkup, disableWebPagePreview bool) (bool, error)
 	BotAPIEditInlineRichMessage(ctx context.Context, botID int64, inlineMessageID domain.BotInlineMessageID, rich domain.BotAPIRichMessageInput, setReplyMarkup bool, replyMarkup *domain.MessageReplyMarkup) (bool, error)
 	BotAPIDeleteMessage(ctx context.Context, botID, chatID int64, messageID int) (bool, error)
-	BotAPISendChatAction(ctx context.Context, botID, chatID int64, action string) error
 	BotAPIForwardMessage(ctx context.Context, botID, chatID, fromChatID int64, messageID int, silent, noForwards bool, threadID int) (domain.Message, error)
 	BotAPISetMessageReaction(ctx context.Context, botID, chatID int64, messageID int, reactions []domain.MessageReaction) (bool, error)
 	BotAPISendMediaGroup(ctx context.Context, botID, chatID int64, items []domain.BotAPIMediaGroupItem, silent bool, replyToMessageID int) ([]domain.Message, error)
@@ -314,8 +313,6 @@ func (h *handler) handle(w http.ResponseWriter, r *http.Request) {
 		h.sendChatAction(w, r, botID)
 	case "deletemessage":
 		h.deleteMessage(w, r, botID)
-	case "sendchataction":
-		h.sendChatAction(w, r, botID)
 	case "forwardmessage":
 		h.forwardMessage(w, r, botID)
 	case "setmessagereaction":
